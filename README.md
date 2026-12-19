@@ -53,6 +53,8 @@ agentparity [project] [--claude-home DIR] [--codex-home DIR] [--exclude GLOB]...
 ```
 
 `--fail-on missing` exits with code 1, so you can run it in CI or a pre-commit hook.
+`--repo-only` skips `~/.claude` and `~/.codex` (CI has only the repo), and
+`--changed-since <ref>` limits the report to rules and skills changed since that ref (pull requests).
 Folders matching `*backup*`, `*archive*` or `*snapshot*` are skipped.
 
 ## Fixing what it finds
