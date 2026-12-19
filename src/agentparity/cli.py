@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -127,6 +128,21 @@ def md_report(inv, findings, vis, show_covered: bool, limit: int) -> str:
                 L.append(f"### Known to {NAME[side]}, probably not to {NAME[other]}: {gtitle}\n")
                 emit(gfs, other)
 
+    moves = suggest_moves(inv, [f for f in findings if f.verdict != "covered"])
+    if moves:
+        L.append("## Where to move them, grouped by target file\n")
+        L.append("Target = a file both agents already load that holds the closest text or the found anchors; "
+                 "otherwise `AGENTS.md`. Move one group per edit.\n")
+        for target, fs in moves:
+            L.append(f"### `{target}` ({len(fs)})\n")
+            for f in fs[:limit]:
+                u = f.unit
+                src = rel(u.doc.path, inv) + (f":{u.line}" if u.line else "")
+                L.append(f"- {f.verdict}: `{src}`: {u.title[:120]}")
+            if len(fs) > limit:
+                L.append(f"- … {len(fs) - limit} more")
+            L.append("")
+
     L.append("## How to read this\n")
     L.append("- Anchors are matched verbatim, so they work across languages. A rule phrased with no "
              "file name, identifier or ID is judged on wording alone and marked **unclear** or [low].")
@@ -138,6 +154,35 @@ def md_report(inv, findings, vis, show_covered: bool, limit: int) -> str:
     L.append("- Fix: move the rule into a file both agents load (`AGENTS.md`, imported from `CLAUDE.md` "
              "with `@AGENTS.md`), or into a skill copied byte-identically to both skill folders.")
     return "\n".join(L) + "\n"
+
+
+def suggest_moves(inv, findings):
+    """Group findings by a shared target file (visible to both agents) to move them into."""
+    noisy = re.compile(r"(^|[\\/])(research|output|outputs|review|reviews|archive|logs?|tmp)([\\/]|$)", re.I)
+
+    def good(d):
+        if len(d.visible) != 2:
+            return False
+        try:
+            r = Path(d.path).relative_to(inv.project)
+        except ValueError:
+            return d.kind == "skill"
+        return d.kind in ("agents-md", "skill") or (d.kind == "linked" and not noisy.search(str(r)))
+    shared = {d.path for d in inv.docs if good(d)}
+    default = "AGENTS.md"
+    groups = defaultdict(list)
+    for f in findings:
+        votes = Counter()
+        for ps in f.found.values():
+            for p in ps:
+                if p in shared:
+                    votes[p] += 1
+        for s, d, _line, _t in f.best:
+            if d.path in shared and s >= 0.2:
+                votes[d.path] += s
+        target = rel(votes.most_common(1)[0][0], inv) if votes else default
+        groups[target].append(f)
+    return sorted(groups.items(), key=lambda kv: (kv[0] != default, -len(kv[1]), kv[0]))
 
 
 def judge_records(inv, findings):
@@ -178,6 +223,10 @@ def main(argv=None) -> int:
     ap.add_argument("--changed-since", metavar="REF",
                     help="only report rules and skills changed in REF...HEAD (pull request check)")
     ap.add_argument("--no-stale", action="store_true", help="skip the 'file no longer exists' check")
+    ap.add_argument("--check-loaded", action="store_true",
+                    help="control check: list one line per instruction file each agent should load")
+    ap.add_argument("--run", action="store_true",
+                    help="with --check-loaded: ask Claude Code and Codex to complete each line (uses quota)")
     ap.add_argument("--version", action="version", version=f"agentparity {__version__}")
     a = ap.parse_args(argv)
 
@@ -195,6 +244,15 @@ def main(argv=None) -> int:
     if a.repo_only:
         inv.notes = [n for n in inv.notes if ".agentparity-no-home" not in n]
         inv.notes.append("Repo-only mode: personal memory and home skill folders are not read")
+    if a.check_loaded:
+        from .loadcheck import run as load_run
+        report, ok = load_run(inv, inv.project, a.run, lambda p: rel(p, inv))
+        if a.output:
+            a.output.write_text(report, encoding="utf-8")
+            print(f"wrote {a.output}")
+        else:
+            print(report)
+        return 0 if ok else 1
     findings, vis = analyze(inv, check_stale=not a.no_stale)
     if a.changed_since:
         from .prcheck import changed_lines, filter_findings, filter_skills
@@ -213,6 +271,7 @@ def main(argv=None) -> int:
         findings_fail_skill = False
 
     if a.json:
+        target_of = {id(f): t for t, fs in suggest_moves(inv, findings) for f in fs}
         out = json.dumps({
             "version": __version__, "project": str(inv.project),
             "notes": inv.notes,
@@ -222,7 +281,8 @@ def main(argv=None) -> int:
             "findings": [{"source": f.unit.doc.path, "line": f.unit.line, "known_to": f.unit.side,
                           "type": f.unit.mtype, "title": f.unit.title, "verdict": f.verdict,
                           "confidence": f.confidence, "anchors_missing": f.missing,
-                          "anchors_found": f.found, "possibly_stale": f.stale} for f in findings],
+                          "anchors_found": f.found, "possibly_stale": f.stale,
+                          "suggested_target": target_of.get(id(f))} for f in findings],
         }, ensure_ascii=False, indent=2)
     else:
         out = md_report(inv, findings, vis, a.show_covered, a.limit)

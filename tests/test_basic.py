@@ -49,6 +49,25 @@ class DriftTest(unittest.TestCase):
         skills = {s["name"]: s for s in inv.skills}
         self.assertEqual(len([s for s in inv.skills if s["name"] == "s1"]), 2)  # two different copies
 
+    def test_moves_grouped_by_shared_target(self):
+        from agentparity.cli import suggest_moves
+        inv = collect(self.proj, self.claude, self.codex)
+        findings, _ = analyze(inv)
+        moves = dict(suggest_moves(inv, [f for f in findings if f.verdict != "covered"]))
+        self.assertIn("AGENTS.md", moves)
+        self.assertTrue(all(len(v) >= 1 for v in moves.values()))
+
+    def test_load_check_sentinels(self):
+        from agentparity.loadcheck import passed, sentinels
+        w(self.proj / "AGENTS.md", "# Rules\n\n- Run the full lint suite with make lint before every single commit to main.\n")
+        inv = collect(self.proj, self.claude, self.codex)
+        s = [x for x in sentinels(inv) if x[1].endswith("AGENTS.md")]
+        self.assertEqual({x[0] for x in s}, {"claude", "codex"})
+        head, tail = s[0][2], s[0][3]
+        self.assertTrue(head.startswith("Run the full lint"))
+        self.assertTrue(passed("Run the full lint suite with make lint before every single commit to main.", tail))
+        self.assertFalse(passed("NOT FOUND", tail))
+
     def test_anchors(self):
         a = anchors_of("Bump APP_VERSION in otcv8/init.lua, never use tree 3608 or --bez-studio. See [[x]] 2026-11-11.")
         for x in ("APP_VERSION", "init.lua", "3608", "--bez-studio"):

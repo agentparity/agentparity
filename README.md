@@ -57,7 +57,29 @@ agentparity [project] [--claude-home DIR] [--codex-home DIR] [--exclude GLOB]...
 `--changed-since <ref>` limits the report to rules and skills changed since that ref (pull requests).
 Folders matching `*backup*`, `*archive*` or `*snapshot*` are skipped.
 
+## Is the file actually loaded?
+
+A file can exist and still never reach the agent: wrong folder, import depth, or a harness that skips
+project instructions in some directories. While measuring, we found Claude Code silently not loading
+`CLAUDE.md` in a temp-dir copy, with no error. `--check-loaded` takes one line from each instruction file
+an agent should load, shows the agent only its first words, and asks it to complete the line with no tools:
+
+```
+agentparity . --check-loaded          # list the lines, run nothing
+agentparity . --check-loaded --run    # ask Claude Code and Codex (one short call per line; uses your quota)
+```
+
+It exits 1 if an agent can't complete a line. Codex can't be stopped from reading files in its read-only
+sandbox, so a Codex pass is weaker evidence than a Claude pass.
+
+Measured effect of putting rules where both agents load them:
+[docs/measurement-pilot-2026-12.md](docs/measurement-pilot-2026-12.md).
+
 ## Fixing what it finds
+
+The report ends with **Where to move them**: findings grouped by a file both agents already load
+(the one holding the closest text or the found anchors, otherwise `AGENTS.md`), so you can move one group
+per edit. `--json` has the same as `suggested_target`.
 
 Move the rule into a file both agents load: `AGENTS.md`, with `@AGENTS.md` at the top of
 `CLAUDE.md`. Or copy the skill byte-identically to both skill folders.
