@@ -13,7 +13,7 @@ rules only one side can see.
 pipx run agentparity .          # or: python -m agentparity .
 ```
 
-No dependencies, no network, no LLM calls. Python 3.9+.
+No dependencies, no network, no LLM calls. Python 3.10+.
 
 ## What it reads
 
